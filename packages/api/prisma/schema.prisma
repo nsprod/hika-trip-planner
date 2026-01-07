@@ -44,13 +44,15 @@ model TripDay {
   tripId String
   trip   Trip   @relation(fields: [tripId], references: [id], onDelete: Cascade)
 
-  segments TripSegment[]
+  waypoints Waypoint[]
 
-  // Cached computed fields
-  totalDistanceM       Float?
-  totalElevationGainM  Float?
+  // Cached route data (calculated from waypoints via routing API)
+  routeGeometry       Json?   // GeoJSON LineString - the calculated route
+  totalDistanceM      Float?
+  totalElevationGainM Float?
+  totalElevationLossM Float?
   estimatedDurationMin Int?
-  estimatedCalories    Int?
+  estimatedCalories   Int?
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -58,19 +60,14 @@ model TripDay {
   @@unique([tripId, dayNumber])
 }
 
-model TripSegment {
+model Waypoint {
   id    String @id @default(cuid())
   order Int
 
-  // Reference to external Hika trail (optional)
-  trailId String?
-
-  // Segment data (from trail or custom)
-  name           String?
-  geometry       Json? // GeoJSON LineString
-  distanceM      Float?
-  elevationGainM Float?
-  elevationLossM Float?
+  // Location (user clicks on map)
+  lat  Float
+  lng  Float
+  name String? // Optional label (e.g., "Start", "Lunch spot", "Camp")
 
   tripDayId String
   tripDay   TripDay @relation(fields: [tripDayId], references: [id], onDelete: Cascade)

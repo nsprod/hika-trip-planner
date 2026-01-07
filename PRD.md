@@ -20,8 +20,8 @@ A web-based trip planning feature for Hika that lets hikers plan multi-day adven
 ## User Stories
 
 ### Core
-1. **As a hiker**, I want to create a multi-day trip by selecting trails from Hika's database
-2. **As a hiker**, I want to see my trip on a map with day-by-day segments
+1. **As a hiker**, I want to click on a map to add waypoints and have the app calculate the best hiking route between them
+2. **As a hiker**, I want to organize my route into multiple days
 3. **As a hiker**, I want to see the elevation profile for each day
 4. **As a hiker**, I want to see weather forecasts for my trip dates
 5. **As a hiker**, I want to save and share my trip plans
@@ -30,7 +30,8 @@ A web-based trip planning feature for Hika that lets hikers plan multi-day adven
 6. **As a hiker**, I want difficulty ratings based on distance + elevation
 7. **As a hiker**, I want estimated calories burned per day
 8. **As a hiker**, I want to export my trip to GPX
-9. **As a hiker**, I want offline access to my trip details
+9. **As a hiker**, I want to drag waypoints to adjust my route
+10. **As a hiker**, I want route suggestions that prefer trails over roads
 
 ---
 
@@ -74,11 +75,13 @@ model TripDay {
   tripId      String
   trip        Trip     @relation(fields: [tripId], references: [id], onDelete: Cascade)
   
-  segments    TripSegment[]
+  waypoints   Waypoint[]
   
-  // Computed/cached fields
+  // Cached route data (calculated from waypoints)
+  routeGeometry     Json?    // GeoJSON LineString - the calculated route
   totalDistanceM    Float?
-  totalElevationM   Float?
+  totalElevationGainM Float?
+  totalElevationLossM Float?
   estimatedDurationMin Int?
   estimatedCalories Int?
   
@@ -86,27 +89,32 @@ model TripDay {
   updatedAt   DateTime @updatedAt
 }
 
-model TripSegment {
+model Waypoint {
   id          String   @id @default(cuid())
   order       Int
   
-  // Reference to Hika trail or custom segment
-  trailId     String?
-  
-  // For custom segments (not from Hika DB)
-  name        String?
-  geometry    Json?    // GeoJSON LineString
-  distanceM   Float?
-  elevationGainM Float?
-  elevationLossM Float?
+  // Location
+  lat         Float
+  lng         Float
+  name        String?  // Optional label (e.g., "Lunch spot", "Camp")
   
   tripDayId   String
   tripDay     TripDay  @relation(fields: [tripDayId], references: [id], onDelete: Cascade)
   
   createdAt   DateTime @default(now())
   updatedAt   DateTime @updatedAt
+  
+  @@unique([tripDayId, order])
 }
 ```
+
+### Routing Logic
+
+When waypoints change, recalculate the route:
+1. Take all waypoints in order for a day
+2. Call routing API (e.g., OSRM, GraphHopper, or OpenRouteService) with `profile=foot-hiking`
+3. Store the returned geometry + distance + elevation in TripDay
+4. Frontend displays the calculated route on the map
 
 ---
 
@@ -137,20 +145,33 @@ DELETE /trips/:tripId/days/:dayId    # Remove day
 POST   /trips/:tripId/days/reorder   # Reorder days
 ```
 
-### Trip Segments
+### Waypoints
 ```
-POST   /trips/:tripId/days/:dayId/segments           # Add segment
-PUT    /trips/:tripId/days/:dayId/segments/:segId    # Update segment
-DELETE /trips/:tripId/days/:dayId/segments/:segId    # Remove segment
-POST   /trips/:tripId/days/:dayId/segments/reorder   # Reorder segments
+POST   /trips/:tripId/days/:dayId/waypoints           # Add waypoint (triggers route recalc)
+PUT    /trips/:tripId/days/:dayId/waypoints/:wpId     # Update waypoint position
+DELETE /trips/:tripId/days/:dayId/waypoints/:wpId     # Remove waypoint
+POST   /trips/:tripId/days/:dayId/waypoints/reorder   # Reorder waypoints
+```
+
+### Routing
+```
+POST   /routing/calculate    # Calculate route between points
+       Body: { waypoints: [{lat, lng}, ...], profile: "foot-hiking" }
+       Returns: { geometry: GeoJSON, distanceM, elevationGainM, durationMin }
 ```
 
 ### External
 ```
 GET    /weather?lat=X&lon=Y&date=YYYY-MM-DD   # Weather forecast
-GET    /trails/search?q=X&bounds=X            # Search Hika trails
-GET    /trails/:id                            # Get trail details
 ```
+
+### Routing Service Options
+- **OpenRouteService** (free tier, hiking profiles): openrouteservice.org
+- **GraphHopper** (free tier): graphhopper.com
+- **OSRM** (self-hosted, free): project-osrm.org
+- **Valhalla** (self-hosted, great hiking): github.com/valhalla/valhalla
+
+Recommended: **OpenRouteService** — free API, has `foot-hiking` profile, returns elevation data.
 
 ---
 
@@ -166,10 +187,13 @@ GET    /trails/:id                            # Get trail details
 - Redirect to planner on create
 
 ### `/trips/:id` — Trip Planner (main feature)
-- **Left panel:** Day list with segments
-- **Center:** Interactive map (Mapbox/MapLibre)
+- **Left panel:** Day list with waypoints
+- **Center:** Interactive map (MapLibre)
+  - Click to add waypoint
+  - Drag waypoints to reposition
+  - Route auto-calculated between waypoints
 - **Right panel:** Details (weather, stats, elevation chart)
-- **Actions:** Add day, add segment, drag to reorder
+- **Actions:** Add day, click to add waypoints, drag to reorder
 
 ### `/trips/:id/view` — Public Trip View
 - Read-only version for sharing
@@ -188,14 +212,14 @@ src/
 │   ├── ui/                    # Shadcn/Tailwind primitives
 │   ├── map/
 │   │   ├── TripMap.tsx        # Main map component
-│   │   ├── RouteLayer.tsx     # GeoJSON route display
+│   │   ├── RouteLayer.tsx     # GeoJSON route display (calculated route)
+│   │   ├── WaypointMarkers.tsx # Draggable waypoint markers
 │   │   └── DayMarkers.tsx     # Start/end markers per day
 │   ├── trip/
 │   │   ├── TripHeader.tsx     # Title, dates, share button
 │   │   ├── DayList.tsx        # Sidebar day list
-│   │   ├── DayCard.tsx        # Single day with segments
-│   │   ├── SegmentItem.tsx    # Single segment row
-│   │   └── AddSegmentModal.tsx
+│   │   ├── DayCard.tsx        # Single day with waypoints
+│   │   └── WaypointItem.tsx   # Single waypoint row (lat/lng, label)
 │   ├── charts/
 │   │   └── ElevationChart.tsx # Recharts elevation profile
 │   └── weather/
@@ -207,10 +231,12 @@ src/
 │   └── Auth.tsx
 ├── hooks/
 │   ├── useTrip.ts             # Trip CRUD operations
+│   ├── useRouting.ts          # Route calculation (calls routing API)
 │   ├── useWeather.ts          # Weather API
-│   └── useMap.ts              # Map interactions
+│   └── useMapClick.ts         # Handle map clicks to add waypoints
 ├── lib/
 │   ├── api.ts                 # API client (fetch wrapper)
+│   ├── routing.ts             # OpenRouteService client
 │   ├── geo.ts                 # GeoJSON helpers
 │   └── stats.ts               # Distance/elevation calculations
 └── types/
@@ -222,9 +248,22 @@ src/
 ## Technical Notes
 
 ### Map
-- Use MapLibre GL JS (open source) or Mapbox GL JS
-- Tile source: OpenStreetMap or Maptiler
+- Use MapLibre GL JS (open source)
+- Tile source: OpenStreetMap / Maptiler / CARTO
+- Click handler to add waypoints
+- Draggable markers for waypoints
 - Route display: GeoJSON LineString with day-based coloring
+
+### Routing
+- **Service:** OpenRouteService (free, 2000 req/day)
+- **Profile:** `foot-hiking` (prefers trails, avoids roads)
+- **Flow:**
+  1. User clicks map → waypoint added
+  2. Frontend calls `/routing/calculate` with all day's waypoints
+  3. Backend calls OpenRouteService API
+  4. Returns route geometry + stats
+  5. Cache result in TripDay.routeGeometry
+- **API Key:** Get free key at openrouteservice.org/dev
 
 ### Weather API
 - Open-Meteo (free, no API key): https://open-meteo.com/
