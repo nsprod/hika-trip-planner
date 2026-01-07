@@ -1,0 +1,82 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  password  String
+  name      String?
+  trips     Trip[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model Trip {
+  id          String    @id @default(cuid())
+  name        String
+  description String?
+  startDate   DateTime?
+  endDate     DateTime?
+  isPublic    Boolean   @default(false)
+  shareToken  String?   @unique
+
+  userId String
+  user   User   @relation(fields: [userId], references: [id])
+
+  days TripDay[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
+model TripDay {
+  id        String    @id @default(cuid())
+  dayNumber Int
+  date      DateTime?
+  notes     String?
+
+  tripId String
+  trip   Trip   @relation(fields: [tripId], references: [id], onDelete: Cascade)
+
+  segments TripSegment[]
+
+  // Cached computed fields
+  totalDistanceM       Float?
+  totalElevationGainM  Float?
+  estimatedDurationMin Int?
+  estimatedCalories    Int?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tripId, dayNumber])
+}
+
+model TripSegment {
+  id    String @id @default(cuid())
+  order Int
+
+  // Reference to external Hika trail (optional)
+  trailId String?
+
+  // Segment data (from trail or custom)
+  name           String?
+  geometry       Json? // GeoJSON LineString
+  distanceM      Float?
+  elevationGainM Float?
+  elevationLossM Float?
+
+  tripDayId String
+  tripDay   TripDay @relation(fields: [tripDayId], references: [id], onDelete: Cascade)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@unique([tripDayId, order])
+}
